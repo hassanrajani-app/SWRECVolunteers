@@ -104,6 +104,13 @@
             <h2 class="module-title">STEP Student Profile</h2>
           </button>
 
+          <button type="button" class="module-card module-navy hidden" id="moduleNominationsBtn" data-module="PrincipalNominations">
+            <div class="module-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M5.5 20v-1.2a4.8 4.8 0 0 1 4.8-4.8h3.4a4.8 4.8 0 0 1 4.8 4.8V20"/><path d="m17.5 3.5.7 1.4 1.5.2-1.1 1.1.3 1.5-1.4-.7-1.4.7.3-1.5-1.1-1.1 1.5-.2Z"/></svg>
+            </div>
+            <h2 class="module-title">Principal Nominations</h2>
+          </button>
+
         </div>
       </div>
 
@@ -691,6 +698,101 @@
     </div>
   </div>
   </div><!-- /#studentsRoot -->
+
+  <!-- Principal Nominations: nominations for next year's Principals (Principal
+       Nomination tab). Separate data and permission (Admin, or Board Members
+       the Admin ticked it for; never Principals). Read-only. -->
+  <div id="nominationsRoot" class="hidden">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <button type="button" id="nomBackBtn" class="back-btn" title="Back to modules" aria-label="Back to modules">←</button>
+        <span class="brand-mark">SW</span>
+        <div class="brand-text">
+          <h1>Southwest RE Centers</h1>
+          <p>Principal Nominations</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="nomRefreshBtn" class="refresh-btn" title="Reload from Google Sheet"><span class="refresh-icon">⟳</span> Refresh</button>
+        <button id="nomLockBtn" class="refresh-btn" title="Sign out">Sign Out</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="toolbar">
+      <input id="nomSearchInput" type="text" placeholder="Search by nominee, nominator or email..." />
+      <div class="multiselect" id="nomCenterMS">
+        <button type="button" class="ms-btn" id="nomCenterMSBtn">RE Center<span class="ms-badge hidden" id="nomCenterMSBadge">0</span><span class="chev">▾</span></button>
+        <div class="ms-panel hidden" id="nomCenterMSPanel"></div>
+      </div>
+      <div class="multiselect" id="nomGradeMS">
+        <button type="button" class="ms-btn" id="nomGradeMSBtn">Grade Level<span class="ms-badge hidden" id="nomGradeMSBadge">0</span><span class="chev">▾</span></button>
+        <div class="ms-panel hidden" id="nomGradeMSPanel"></div>
+      </div>
+      <div class="multiselect" id="nomRatingMS">
+        <button type="button" class="ms-btn" id="nomRatingMSBtn">Overall Rating<span class="ms-badge hidden" id="nomRatingMSBadge">0</span><span class="chev">▾</span></button>
+        <div class="ms-panel hidden" id="nomRatingMSPanel"></div>
+      </div>
+      <div class="multiselect" id="nomIncumbentMS">
+        <button type="button" class="ms-btn" id="nomIncumbentMSBtn">Incumbent<span class="ms-badge hidden" id="nomIncumbentMSBadge">0</span><span class="chev">▾</span></button>
+        <div class="ms-panel hidden" id="nomIncumbentMSPanel"></div>
+      </div>
+      <div class="multiselect" id="nomConfirmedMS">
+        <button type="button" class="ms-btn" id="nomConfirmedMSBtn">Interest Confirmed<span class="ms-badge hidden" id="nomConfirmedMSBadge">0</span><span class="chev">▾</span></button>
+        <div class="ms-panel hidden" id="nomConfirmedMSPanel"></div>
+      </div>
+      <div class="multiselect" id="nomForMS">
+        <button type="button" class="ms-btn" id="nomForMSBtn">Nominated For<span class="ms-badge hidden" id="nomForMSBadge">0</span><span class="chev">▾</span></button>
+        <div class="ms-panel hidden" id="nomForMSPanel"></div>
+      </div>
+      <button id="nomClearBtn" class="ghost-btn">Clear filters</button>
+      <button id="nomExportBtn" class="export-btn">⬇ Export to Excel</button>
+    </section>
+
+    <section class="table-meta">
+      <span id="nomCountLabel" class="count-label"></span>
+    </section>
+
+    <section id="nomStateMessage" class="state-message">Loading nominations…</section>
+
+    <div class="table-wrap">
+      <table class="vol-table hidden" id="nomTable">
+        <thead>
+          <tr>
+            <th data-key="fullName">Nominee <span class="sort-ind"></span></th>
+            <th data-key="center">RE Center <span class="sort-ind"></span></th>
+            <th data-key="gradeLevel">Grade Level <span class="sort-ind"></span></th>
+            <th data-key="incumbent">Incumbent <span class="sort-ind"></span></th>
+            <th data-key="avgRating">Overall Rating <span class="sort-ind"></span></th>
+            <th data-key="confirmedInterest">Interest Confirmed <span class="sort-ind"></span></th>
+            <th data-key="submitterName">Nominated By <span class="sort-ind"></span></th>
+          </tr>
+        </thead>
+        <tbody id="nomTableBody"></tbody>
+      </table>
+    </div>
+    <div class="pagination" id="nomPagination"></div>
+  </main>
+
+  <div id="nominationOverlay" class="overlay hidden">
+    <div class="detail-card volunteer-detail">
+      <button id="nomCloseDetail" class="close-btn" aria-label="Close">✕</button>
+      <div class="detail-nav">
+        <button type="button" id="nomDetailPrevBtn" class="detail-nav-btn" title="Previous nomination (←)" aria-label="Previous nomination">‹</button>
+        <span id="nomDetailNavCount" class="detail-nav-count"></span>
+        <button type="button" id="nomDetailNextBtn" class="detail-nav-btn" title="Next nomination (→)" aria-label="Next nomination">›</button>
+      </div>
+      <div class="detail-header">
+        <img id="nomDetailPhoto" class="detail-photo" src="" alt="Nominee photo" />
+        <div id="nomDetailHeaderText"></div>
+      </div>
+      <div class="detail-sections" id="nomDetailFields"></div>
+    </div>
+  </div>
+  </div><!-- /#nominationsRoot -->
+
 
 
   <!-- Admin screen: add, edit, or remove who can sign in, which modules
