@@ -2138,17 +2138,9 @@ const nomFilters = {
   nominationFor: new Set(),
   incumbent: new Set(),
   confirmed: new Set(),
-  ratings: new Set(),
 };
 const nomOptions = { centers: [], grades: [], nominationFor: [] };
 const nomMS = {};
-
-const NOM_RATING_BANDS = [
-  { label: "Exceeds (avg 2.5 or higher)", test: (n) => n.avgRating != null && n.avgRating >= 2.5 },
-  { label: "Meets (avg 1.5 to 2.49)", test: (n) => n.avgRating != null && n.avgRating >= 1.5 && n.avgRating < 2.5 },
-  { label: "Below (avg under 1.5)", test: (n) => n.avgRating != null && n.avgRating < 1.5 },
-  { label: "Has a Needs Improvement rating", test: (n) => !!n.needsImprovement },
-];
 
 function nomCacheKeyFor(user) {
   return "sw-re-nominations-cache-v1-" + user.uid;
@@ -2162,12 +2154,6 @@ function nomGradeTags(n) {
 
 function ratingClass(score) {
   return score >= 3 ? "rating-3" : score === 2 ? "rating-2" : score === 1 ? "rating-1" : "answer-no";
-}
-
-function overallPillHtml(avg) {
-  if (avg == null) return "—";
-  const cls = avg >= 2.5 ? "rating-3" : avg >= 1.5 ? "rating-2" : "rating-1";
-  return `<span class="answer-pill ${cls}">${avg.toFixed(1)} / 3</span>`;
 }
 
 function yesNoPillHtml(v) {
@@ -2188,7 +2174,6 @@ function refreshNomOptions() {
       ["For", "nominationFor", () => nomOptions.nominationFor],
       ["Incumbent", "incumbent", () => ["Yes", "No"]],
       ["Confirmed", "confirmed", () => ["Yes", "No"]],
-      ["Rating", "ratings", () => NOM_RATING_BANDS.map((b) => b.label)],
     ];
     defs.forEach(([id, setKey, getOptions]) => {
       nomMS[id] = setupMultiSelect({
@@ -2210,7 +2195,6 @@ function getFilteredNominations() {
     if (f.nominationFor.size && !f.nominationFor.has(n.nominationFor)) return false;
     if (f.incumbent.size && !f.incumbent.has(nomYesNo(n.incumbent))) return false;
     if (f.confirmed.size && !f.confirmed.has(nomYesNo(n.confirmedInterest))) return false;
-    if (f.ratings.size && !NOM_RATING_BANDS.some((b) => f.ratings.has(b.label) && b.test(n))) return false;
     if (q && !`${n.fullName} ${n.submitterName} ${n.submitterEmail}`.toLowerCase().includes(q)) return false;
     return true;
   });
@@ -2219,7 +2203,6 @@ function getFilteredNominations() {
 function sortedNominations() {
   const dir = nomSortDir === "asc" ? 1 : -1;
   return [...getFilteredNominations()].sort((a, b) => {
-    if (nomSortKey === "avgRating") return ((a.avgRating ?? -1) - (b.avgRating ?? -1)) * dir;
     const av = String(a[nomSortKey] || "").toLowerCase();
     const bv = String(b[nomSortKey] || "").toLowerCase();
     return av < bv ? -1 * dir : av > bv ? 1 * dir : 0;
@@ -2260,7 +2243,6 @@ function renderNominations() {
           <td data-label="RE Center">${escapeHtml(n.center)}</td>
           <td data-label="Grade Level">${escapeHtml(n.gradeLevel)}</td>
           <td data-label="Incumbent">${yesNoPillHtml(n.incumbent)}</td>
-          <td data-label="Overall Rating">${overallPillHtml(n.avgRating)}</td>
           <td data-label="Interest Confirmed">${yesNoPillHtml(n.confirmedInterest)}</td>
           <td data-label="Nominated By">${escapeHtml(n.submitterName)}</td>
         </tr>`;
@@ -2351,8 +2333,7 @@ function openNomination(id) {
   el.nomDetailHeaderText.innerHTML = `
     <h2>${escapeHtml(n.fullName)}</h2>
     <p class="detail-subtitle">${escapeHtml(n.center || "")}</p>
-    <p class="detail-subtitle">${escapeHtml(n.gradeLevel || "")}</p>
-    <p style="margin-top:10px">${overallPillHtml(n.avgRating)}</p>`;
+    <p class="detail-subtitle">${escapeHtml(n.gradeLevel || "")}</p>`;
 
   const item = (label, html, wide) => (html ? `<div class="detail-item${wide ? " detail-item-wide" : ""}"><dt>${escapeHtml(label)}</dt><dd>${html}</dd></div>` : "");
   const text = (v) => (v ? escapeHtml(v) : "");
@@ -2378,7 +2359,7 @@ function openNomination(id) {
       item("Highest level of education", text(n.education)), item("Profession", text(n.profession)),
       item("LinkedIn", linkedinHtml(n.linkedin)),
     ]),
-    section("Ratings", (n.ratings || []).map((r) => item(r.label, r.value ? `<span class="answer-pill ${ratingClass(r.score)}">${escapeHtml(r.value)}</span>` : "")).concat([item("Overall", overallPillHtml(n.avgRating))]), true),
+    section("Ratings", (n.ratings || []).map((r) => item(r.label, r.value ? `<span class="answer-pill ${ratingClass(r.score)}">${escapeHtml(r.value)}</span>` : "")), true),
     section("Experience & service", [
       item("REC teaching or management experience", text(n.experience), true),
       item("Past Jamati service", text(n.jamatiService), true),
@@ -2415,7 +2396,7 @@ function exportNominations() {
     const row = {
       "Nominee": n.fullName, "Nominated For": n.nominationFor, "RE Center": n.center, "Grade Level": n.gradeLevel,
       "Jamatkhana": n.jamatkhana, "Date of Birth": n.dob, "Incumbent": n.incumbent, "Years as Principal": n.yearsServed,
-      "Interest Confirmed": n.confirmedInterest, "Overall Rating (1-3)": n.avgRating ?? "",
+      "Interest Confirmed": n.confirmedInterest,
     };
     (n.ratings || []).forEach((r) => { row[r.label] = r.value; });
     Object.assign(row, {
@@ -2443,7 +2424,7 @@ el.nomSearchInput.addEventListener("input", () => { nomFilters.search = el.nomSe
 el.nomClearBtn.addEventListener("click", () => {
   nomFilters.search = "";
   el.nomSearchInput.value = "";
-  ["centers", "grades", "nominationFor", "incumbent", "confirmed", "ratings"].forEach((k) => nomFilters[k].clear());
+  ["centers", "grades", "nominationFor", "incumbent", "confirmed"].forEach((k) => nomFilters[k].clear());
   Object.values(nomMS).forEach((c) => { c.updateBadge(); c.refreshIfOpen(); });
   nomPage = 1;
   renderNominations();
