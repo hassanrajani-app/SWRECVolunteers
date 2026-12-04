@@ -171,6 +171,27 @@ const el = {
   backToHubBtnPmp: document.getElementById("backToHubBtnPmp"),
   adminRoot: document.getElementById("adminRoot"),
   studentsRoot: document.getElementById("studentsRoot"),
+  nominationsRoot: document.getElementById("nominationsRoot"),
+  moduleNominationsBtn: document.getElementById("moduleNominationsBtn"),
+  nomBackBtn: document.getElementById("nomBackBtn"),
+  nomRefreshBtn: document.getElementById("nomRefreshBtn"),
+  nomLockBtn: document.getElementById("nomLockBtn"),
+  nomSearchInput: document.getElementById("nomSearchInput"),
+  nomClearBtn: document.getElementById("nomClearBtn"),
+  nomExportBtn: document.getElementById("nomExportBtn"),
+  nomCountLabel: document.getElementById("nomCountLabel"),
+  nomStateMessage: document.getElementById("nomStateMessage"),
+  nomTable: document.getElementById("nomTable"),
+  nomTableBody: document.getElementById("nomTableBody"),
+  nomPagination: document.getElementById("nomPagination"),
+  nomOverlay: document.getElementById("nominationOverlay"),
+  nomCloseDetail: document.getElementById("nomCloseDetail"),
+  nomDetailPhoto: document.getElementById("nomDetailPhoto"),
+  nomDetailHeaderText: document.getElementById("nomDetailHeaderText"),
+  nomDetailFields: document.getElementById("nomDetailFields"),
+  nomDetailPrevBtn: document.getElementById("nomDetailPrevBtn"),
+  nomDetailNextBtn: document.getElementById("nomDetailNextBtn"),
+  nomDetailNavCount: document.getElementById("nomDetailNavCount"),
   moduleStudentsBtn: document.getElementById("moduleStudentsBtn"),
   stuBackBtn: document.getElementById("stuBackBtn"),
   stuRefreshBtn: document.getElementById("stuRefreshBtn"),
@@ -2097,6 +2118,360 @@ document.addEventListener("keydown", (e) => {
 });
 if (el.moduleStudentsBtn) el.moduleStudentsBtn.addEventListener("click", enterStudents);
 
+// ===== Principal Nominations module =====
+// Nominations for next year's Principals (Principal Nomination tab). Same
+// model as STEP Student Profile: separate data and permission, Admin always,
+// a Board Member only when ticked in the Admin screen, never a Principal.
+// Enforced server-side in Code.gs. Read-only.
+
+let nominations = [];
+let nomSortKey = "fullName";
+let nomSortDir = "asc";
+let nomPage = 1;
+const NOM_PAGE_SIZE = 100;
+let nomCurrentId = null;
+let nomListenersBound = false;
+const nomFilters = {
+  search: "",
+  centers: new Set(),
+  grades: new Set(),
+  nominationFor: new Set(),
+  incumbent: new Set(),
+  confirmed: new Set(),
+  ratings: new Set(),
+};
+const nomOptions = { centers: [], grades: [], nominationFor: [] };
+const nomMS = {};
+
+const NOM_RATING_BANDS = [
+  { label: "Exceeds (avg 2.5 or higher)", test: (n) => n.avgRating != null && n.avgRating >= 2.5 },
+  { label: "Meets (avg 1.5 to 2.49)", test: (n) => n.avgRating != null && n.avgRating >= 1.5 && n.avgRating < 2.5 },
+  { label: "Below (avg under 1.5)", test: (n) => n.avgRating != null && n.avgRating < 1.5 },
+  { label: "Has a Needs Improvement rating", test: (n) => !!n.needsImprovement },
+];
+
+function nomCacheKeyFor(user) {
+  return "sw-re-nominations-cache-v1-" + user.uid;
+}
+
+const nomYesNo = (v) => (/^\s*yes/i.test(v || "") ? "Yes" : /^\s*no/i.test(v || "") ? "No" : "");
+
+function nomGradeTags(n) {
+  return String(n.gradeLevel || "").split(",").map((s) => s.trim()).filter(Boolean);
+}
+
+function ratingClass(score) {
+  return score >= 3 ? "rating-3" : score === 2 ? "rating-2" : score === 1 ? "rating-1" : "answer-no";
+}
+
+function overallPillHtml(avg) {
+  if (avg == null) return "—";
+  const cls = avg >= 2.5 ? "rating-3" : avg >= 1.5 ? "rating-2" : "rating-1";
+  return `<span class="answer-pill ${cls}">${avg.toFixed(1)} / 3</span>`;
+}
+
+function yesNoPillHtml(v) {
+  const t = nomYesNo(v);
+  return t ? `<span class="answer-pill ${t === "Yes" ? "answer-yes" : "answer-no"}">${t}</span>` : "—";
+}
+
+function refreshNomOptions() {
+  nomOptions.centers = [...new Set(nominations.map((n) => n.center).filter(Boolean))].sort();
+  nomOptions.grades = [...new Set(nominations.flatMap(nomGradeTags))].sort();
+  nomOptions.nominationFor = [...new Set(nominations.map((n) => n.nominationFor).filter(Boolean))].sort();
+
+  if (!nomListenersBound) {
+    nomListenersBound = true;
+    const defs = [
+      ["Center", "centers", () => nomOptions.centers],
+      ["Grade", "grades", () => nomOptions.grades],
+      ["For", "nominationFor", () => nomOptions.nominationFor],
+      ["Incumbent", "incumbent", () => ["Yes", "No"]],
+      ["Confirmed", "confirmed", () => ["Yes", "No"]],
+      ["Rating", "ratings", () => NOM_RATING_BANDS.map((b) => b.label)],
+    ];
+    defs.forEach(([id, setKey, getOptions]) => {
+      nomMS[id] = setupMultiSelect({
+        btnId: "nom" + id + "MSBtn", panelId: "nom" + id + "MSPanel", badgeId: "nom" + id + "MSBadge",
+        getOptions, selectedSet: nomFilters[setKey], onChange: () => { nomPage = 1; renderNominations(); },
+      });
+    });
+  } else {
+    Object.values(nomMS).forEach((c) => c.refreshIfOpen());
+  }
+}
+
+function getFilteredNominations() {
+  const q = nomFilters.search.trim().toLowerCase();
+  const f = nomFilters;
+  return nominations.filter((n) => {
+    if (f.centers.size && !f.centers.has(n.center)) return false;
+    if (f.grades.size && !nomGradeTags(n).some((g) => f.grades.has(g))) return false;
+    if (f.nominationFor.size && !f.nominationFor.has(n.nominationFor)) return false;
+    if (f.incumbent.size && !f.incumbent.has(nomYesNo(n.incumbent))) return false;
+    if (f.confirmed.size && !f.confirmed.has(nomYesNo(n.confirmedInterest))) return false;
+    if (f.ratings.size && !NOM_RATING_BANDS.some((b) => f.ratings.has(b.label) && b.test(n))) return false;
+    if (q && !`${n.fullName} ${n.submitterName} ${n.submitterEmail}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+
+function sortedNominations() {
+  const dir = nomSortDir === "asc" ? 1 : -1;
+  return [...getFilteredNominations()].sort((a, b) => {
+    if (nomSortKey === "avgRating") return ((a.avgRating ?? -1) - (b.avgRating ?? -1)) * dir;
+    const av = String(a[nomSortKey] || "").toLowerCase();
+    const bv = String(b[nomSortKey] || "").toLowerCase();
+    return av < bv ? -1 * dir : av > bv ? 1 * dir : 0;
+  });
+}
+
+function renderNominations() {
+  const list = sortedNominations();
+  el.nomCountLabel.textContent = `${list.length} nomination${list.length === 1 ? "" : "s"}`;
+  document.querySelectorAll("#nomTable thead th").forEach((th) => {
+    const ind = th.querySelector(".sort-ind");
+    if (ind) ind.textContent = th.dataset.key === nomSortKey ? (nomSortDir === "asc" ? "▲" : "▼") : "";
+  });
+
+  if (list.length === 0) {
+    el.nomTableBody.innerHTML = "";
+    el.nomPagination.innerHTML = "";
+    el.nomStateMessage.classList.remove("hidden");
+    el.nomStateMessage.textContent = nominations.length ? "No nominations match your filters." : "No nominations yet.";
+    el.nomTable.classList.add("hidden");
+    return;
+  }
+  el.nomStateMessage.classList.add("hidden");
+  el.nomTable.classList.remove("hidden");
+
+  const totalPages = Math.max(1, Math.ceil(list.length / NOM_PAGE_SIZE));
+  if (nomPage > totalPages) nomPage = totalPages;
+  const rows = list.slice((nomPage - 1) * NOM_PAGE_SIZE, nomPage * NOM_PAGE_SIZE);
+
+  el.nomTableBody.innerHTML = rows
+    .map((n) => {
+      const photo = n.photoUrl
+        ? `<img class="row-thumb" src="${escapeAttr(n.photoUrl)}" alt="" onerror="this.outerHTML='<div class=&quot;row-initials&quot;>${initials(n.fullName)}</div>'" />`
+        : `<div class="row-initials">${initials(n.fullName)}</div>`;
+      return `
+        <tr data-id="${escapeAttr(n.id)}">
+          <td data-label="Nominee"><div class="name-cell">${photo}<span>${escapeHtml(n.fullName)}</span></div></td>
+          <td data-label="RE Center">${escapeHtml(n.center)}</td>
+          <td data-label="Grade Level">${escapeHtml(n.gradeLevel)}</td>
+          <td data-label="Incumbent">${yesNoPillHtml(n.incumbent)}</td>
+          <td data-label="Overall Rating">${overallPillHtml(n.avgRating)}</td>
+          <td data-label="Interest Confirmed">${yesNoPillHtml(n.confirmedInterest)}</td>
+          <td data-label="Nominated By">${escapeHtml(n.submitterName)}</td>
+        </tr>`;
+    })
+    .join("");
+  el.nomTableBody.querySelectorAll("tr").forEach((row) => row.addEventListener("click", () => openNomination(row.dataset.id)));
+
+  if (totalPages <= 1) {
+    el.nomPagination.innerHTML = "";
+  } else {
+    el.nomPagination.innerHTML =
+      `<button data-page="prev" ${nomPage === 1 ? "disabled" : ""}>‹ Prev</button>
+       <span>Page ${nomPage} of ${totalPages}</span>
+       <button data-page="next" ${nomPage === totalPages ? "disabled" : ""}>Next ›</button>`;
+    el.nomPagination.querySelectorAll("button").forEach((b) =>
+      b.addEventListener("click", () => {
+        nomPage = b.dataset.page === "prev" ? Math.max(1, nomPage - 1) : Math.min(totalPages, nomPage + 1);
+        renderNominations();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      })
+    );
+  }
+}
+
+async function loadNominations({ forceFresh = false } = {}) {
+  const user = auth.currentUser;
+  if (!user) return;
+  const cacheKey = nomCacheKeyFor(user);
+  let painted = false;
+  if (!forceFresh) {
+    try {
+      const cached = localStorage.getItem(cacheKey);
+      if (cached) {
+        nominations = withComputed(JSON.parse(cached).nominations || []);
+        refreshNomOptions();
+        renderNominations();
+        painted = true;
+      }
+    } catch (e) { /* ignore corrupt cache */ }
+  }
+  if (!painted) {
+    el.nomStateMessage.classList.remove("hidden");
+    el.nomStateMessage.textContent = "Loading nominations…";
+    el.nomTable.classList.add("hidden");
+  }
+
+  el.nomRefreshBtn.classList.add("spinning");
+  try {
+    const idToken = await user.getIdToken();
+    const params = new URLSearchParams({ idToken, resource: "nominations" });
+    if (forceFresh) params.set("nocache", "1");
+    const data = await fetchJson(APPS_SCRIPT_URL + (APPS_SCRIPT_URL.includes("?") ? "&" : "?") + params.toString());
+    if (data && data.error) throw new Error(friendlyAuthError(data.error));
+    nominations = withComputed(data.nominations || []);
+    try { localStorage.setItem(cacheKey, JSON.stringify(data)); } catch (e) { /* storage full */ }
+    refreshNomOptions();
+    renderNominations();
+  } catch (err) {
+    el.nomStateMessage.classList.remove("hidden");
+    el.nomStateMessage.textContent = painted
+      ? "Showing saved data — couldn't refresh: " + err.message + " Press Refresh to retry."
+      : "Couldn't load nominations: " + err.message;
+  } finally {
+    el.nomRefreshBtn.classList.remove("spinning");
+  }
+}
+
+function linkedinHtml(raw) {
+  const v = String(raw || "").trim();
+  if (!v) return "";
+  const url = /^https?:\/\//i.test(v) ? v : "https://" + v;
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    if (host === "linkedin.com" || host.endsWith(".linkedin.com")) {
+      return `<a href="${escapeAttr(url)}" target="_blank" rel="noopener">${escapeHtml(v)}</a>`;
+    }
+  } catch (e) { /* not a URL */ }
+  return escapeHtml(v);
+}
+
+function openNomination(id) {
+  const n = nominations.find((x) => x.id === id);
+  if (!n) return;
+  nomCurrentId = id;
+  el.nomDetailPhoto.src = n.photoUrl || "";
+  el.nomDetailPhoto.style.display = n.photoUrl ? "block" : "none";
+  el.nomDetailPhoto.onerror = () => { el.nomDetailPhoto.style.display = "none"; };
+  el.nomDetailHeaderText.innerHTML = `
+    <h2>${escapeHtml(n.fullName)}</h2>
+    <p class="detail-subtitle">${escapeHtml(n.center || "")}</p>
+    <p class="detail-subtitle">${escapeHtml(n.gradeLevel || "")}</p>
+    <p style="margin-top:10px">${overallPillHtml(n.avgRating)}</p>`;
+
+  const item = (label, html, wide) => (html ? `<div class="detail-item${wide ? " detail-item-wide" : ""}"><dt>${escapeHtml(label)}</dt><dd>${html}</dd></div>` : "");
+  const text = (v) => (v ? escapeHtml(v) : "");
+  const section = (title, items, wide) => (items.join("") ? `<section class="detail-section${wide ? " detail-section-full" : ""}"><h3>${escapeHtml(title)}</h3><dl class="detail-section-grid">${items.join("")}</dl></section>` : "");
+  const age = calculateAge(n.dob);
+
+  el.nomDetailFields.innerHTML = [
+    section("Nomination", [
+      item("Nominated for", text(n.nominationFor)), item("RE Center", text(n.center)), item("Grade level", text(n.gradeLevel)),
+      item("Jamatkhana", text(n.jamatkhana)),
+      item("Nominated by", text(n.submitterName) + (n.submitterPosition ? " (" + escapeHtml(n.submitterPosition) + ")" : "")),
+      item("Submitter email", text(n.submitterEmail)), item("Submitted", text(n.submittedAt)),
+    ]),
+    section("Principal status", [
+      item("Incumbent Principal", yesNoPillHtml(n.incumbent)),
+      item("Years served as Principal", text(n.yearsServed)),
+      item("Interest confirmed for 2027-2028", yesNoPillHtml(n.confirmedInterest)),
+      item("Serving in an appointed Jamati capacity", yesNoPillHtml(n.appointed)),
+      item("Appointed position", text(n.appointedPosition)),
+    ]),
+    section("Background", [
+      item("Date of birth", text(n.dob) + (age != null ? " (age " + age + ")" : "")),
+      item("Highest level of education", text(n.education)), item("Profession", text(n.profession)),
+      item("LinkedIn", linkedinHtml(n.linkedin)),
+    ]),
+    section("Ratings", (n.ratings || []).map((r) => item(r.label, r.value ? `<span class="answer-pill ${ratingClass(r.score)}">${escapeHtml(r.value)}</span>` : "")).concat([item("Overall", overallPillHtml(n.avgRating))]), true),
+    section("Experience & service", [
+      item("REC teaching or management experience", text(n.experience), true),
+      item("Past Jamati service", text(n.jamatiService), true),
+    ], true),
+    section("Assessment", [
+      item("Accomplishments", text(n.accomplishments), true),
+      item("Areas of growth", text(n.growth), true),
+      item("How the Board can support their growth", text(n.support), true),
+    ], true),
+  ].join("");
+
+  const list = sortedNominations();
+  const idx = list.findIndex((x) => x.id === id);
+  el.nomDetailNavCount.textContent = idx > -1 ? `${idx + 1} of ${list.length}` : "";
+  el.nomDetailPrevBtn.disabled = idx <= 0;
+  el.nomDetailNextBtn.disabled = idx === -1 || idx >= list.length - 1;
+  el.nomDetailFields.scrollTop = 0;
+  el.nomOverlay.classList.remove("hidden");
+}
+
+function stepNomination(delta) {
+  const list = sortedNominations();
+  const idx = list.findIndex((x) => x.id === nomCurrentId);
+  const target = list[idx + delta];
+  if (idx > -1 && target) openNomination(target.id);
+}
+
+function closeNomination() {
+  el.nomOverlay.classList.add("hidden");
+}
+
+function exportNominations() {
+  const rows = sortedNominations().map((n) => {
+    const row = {
+      "Nominee": n.fullName, "Nominated For": n.nominationFor, "RE Center": n.center, "Grade Level": n.gradeLevel,
+      "Jamatkhana": n.jamatkhana, "Date of Birth": n.dob, "Incumbent": n.incumbent, "Years as Principal": n.yearsServed,
+      "Interest Confirmed": n.confirmedInterest, "Overall Rating (1-3)": n.avgRating ?? "",
+    };
+    (n.ratings || []).forEach((r) => { row[r.label] = r.value; });
+    Object.assign(row, {
+      "Education": n.education, "Profession": n.profession, "REC Experience": n.experience, "Jamati Service": n.jamatiService,
+      "Appointed Jamati Capacity": n.appointed, "Appointed Position": n.appointedPosition, "LinkedIn": n.linkedin,
+      "Accomplishments": n.accomplishments, "Areas of Growth": n.growth, "Board Support Needed": n.support,
+      "Nominated By": n.submitterName, "Submitter Position": n.submitterPosition, "Submitter Email": n.submitterEmail,
+      "Submitted At": n.submittedAt,
+    });
+    return row;
+  });
+  if (rows.length === 0) { alert("No nominations to export with the current filters."); return; }
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), "Nominations");
+  XLSX.writeFile(wb, `principal-nominations_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+function enterNominations() {
+  el.hubRoot.classList.add("hidden");
+  el.nominationsRoot.classList.remove("hidden");
+  loadNominations();
+}
+
+el.nomSearchInput.addEventListener("input", () => { nomFilters.search = el.nomSearchInput.value; nomPage = 1; renderNominations(); });
+el.nomClearBtn.addEventListener("click", () => {
+  nomFilters.search = "";
+  el.nomSearchInput.value = "";
+  ["centers", "grades", "nominationFor", "incumbent", "confirmed", "ratings"].forEach((k) => nomFilters[k].clear());
+  Object.values(nomMS).forEach((c) => { c.updateBadge(); c.refreshIfOpen(); });
+  nomPage = 1;
+  renderNominations();
+});
+el.nomExportBtn.addEventListener("click", exportNominations);
+el.nomRefreshBtn.addEventListener("click", () => loadNominations({ forceFresh: true }));
+el.nomLockBtn.addEventListener("click", () => auth.signOut());
+el.nomBackBtn.addEventListener("click", showHub);
+el.nomCloseDetail.addEventListener("click", closeNomination);
+el.nomOverlay.addEventListener("click", (e) => { if (e.target === el.nomOverlay) closeNomination(); });
+el.nomDetailPrevBtn.addEventListener("click", () => stepNomination(-1));
+el.nomDetailNextBtn.addEventListener("click", () => stepNomination(1));
+document.querySelectorAll("#nomTable thead th[data-key]").forEach((th) =>
+  th.addEventListener("click", () => {
+    if (nomSortKey === th.dataset.key) nomSortDir = nomSortDir === "asc" ? "desc" : "asc";
+    else { nomSortKey = th.dataset.key; nomSortDir = "asc"; }
+    renderNominations();
+  })
+);
+document.addEventListener("keydown", (e) => {
+  if (el.nomOverlay.classList.contains("hidden")) return;
+  if (e.key === "Escape") closeNomination();
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || "");
+  if (e.key === "ArrowRight" && !typing) { e.preventDefault(); stepNomination(1); }
+  if (e.key === "ArrowLeft" && !typing) { e.preventDefault(); stepNomination(-1); }
+});
+if (el.moduleNominationsBtn) el.moduleNominationsBtn.addEventListener("click", enterNominations);
+
 // ===== Admin module =====
 // Manages the Coordinators sheet from the UI. Everyone has one of three
 // roles (Admin, Board Member, Principal); a Principal is also limited to the
@@ -2110,8 +2485,8 @@ if (el.moduleStudentsBtn) el.moduleStudentsBtn.addEventListener("click", enterSt
 
 const ADMIN_ROLES = [
   { value: "Principal", title: "Principal", desc: "Limited to the centers and grade levels you pick below." },
-  { value: "Board Member", title: "Board Member", desc: "Everything except the Admin screen. STEP Student Profile only if you tick it below." },
-  { value: "Admin", title: "Admin", desc: "Everything, including the Admin screen and STEP Student Profile." },
+  { value: "Board Member", title: "Board Member", desc: "Everything except the Admin screen. STEP Student Profile and Principal Nominations only if you tick them below." },
+  { value: "Admin", title: "Admin", desc: "Everything, including the Admin screen, STEP Student Profile and Principal Nominations." },
 ];
 const ADMIN_ROLE_ORDER = { Admin: 0, "Board Member": 1, Principal: 2 };
 
@@ -2207,6 +2582,10 @@ function personFormHtml(c, { withEmail = false } = {}) {
         <input type="checkbox" data-field="studentAccess" ${c.studentAccess ? "checked" : ""} />
         Can view STEP Student Profile <small>(student data. Board Members only; Principals can never see it)</small>
       </label>
+      <label class="admin-checkbox" data-student-box>
+        <input type="checkbox" data-field="nominationAccess" ${c.nominationAccess ? "checked" : ""} />
+        Can view Principal Nominations <small>(nominee ratings and assessments. Board Members only; Principals can never see it)</small>
+      </label>
       <label class="admin-field">
         <span>Notes <em>(optional)</em></span>
         <input type="text" data-field="notes" value="${escapeAttr(c.notes || "")}" />
@@ -2221,8 +2600,7 @@ function syncPersonForm(form) {
   const checkedRole = form.querySelector('input[data-field="role"]:checked');
   const role = checkedRole ? checkedRole.value : "Principal";
   form.querySelector("[data-scope]").classList.toggle("hidden", role !== "Principal");
-  const studentBox = form.querySelector("[data-student-box]");
-  if (studentBox) studentBox.classList.toggle("hidden", role !== "Board Member");
+  form.querySelectorAll("[data-student-box]").forEach((box) => box.classList.toggle("hidden", role !== "Board Member"));
   form.querySelectorAll(".admin-role-choice").forEach((label) => {
     label.classList.toggle("selected", label.querySelector("input").checked);
   });
@@ -2250,6 +2628,7 @@ function readPersonForm(form) {
     grades: checked("grade"),
     canEdit: form.querySelector('input[data-field="canEdit"]').checked,
     studentAccess: form.querySelector('input[data-field="studentAccess"]').checked,
+    nominationAccess: form.querySelector('input[data-field="nominationAccess"]').checked,
     notes: form.querySelector('input[data-field="notes"]').value.trim(),
   };
 }
@@ -2268,6 +2647,7 @@ function personCardHtml(c) {
           ${adminScopeHtml(c)}
           ${c.canEdit ? "<small>Can edit volunteer records</small>" : ""}
           ${c.role === "Board Member" && c.studentAccess ? "<small>Can view STEP Student Profile</small>" : ""}
+          ${c.role === "Board Member" && c.nominationAccess ? "<small>Can view Principal Nominations</small>" : ""}
         </div>
         <button type="button" class="ghost-btn" data-action="toggle-edit">Edit</button>
       </div>
@@ -2467,6 +2847,7 @@ async function addCoordinators() {
         grades: values.grades,
         canEdit: values.canEdit,
         studentAccess: values.studentAccess,
+        nominationAccess: values.nominationAccess,
         notes: values.notes,
       });
       upsertLocalCoordinator(saved);
@@ -2540,6 +2921,7 @@ async function saveCoordinatorCard(card) {
       grades: values.grades,
       canEdit: values.canEdit,
       studentAccess: values.studentAccess,
+      nominationAccess: values.nominationAccess,
       notes: values.notes,
     });
     upsertLocalCoordinator(saved);
@@ -2795,7 +3177,9 @@ function showHub() {
   el.adminRoot.classList.add("hidden");
   el.pmpRoot.classList.add("hidden");
   el.studentsRoot.classList.add("hidden");
+  el.nominationsRoot.classList.add("hidden");
   closeStudent();
+  closeNomination();
   closeAttendanceTrend();
   closeYoy();
   el.hubRoot.classList.remove("hidden");
@@ -2979,8 +3363,11 @@ auth.onAuthStateChanged((user) => {
     el.adminRoot.classList.add("hidden");
     el.pmpRoot.classList.add("hidden");
     el.studentsRoot.classList.add("hidden");
+    el.nominationsRoot.classList.add("hidden");
     students = [];
+    nominations = [];
     closeStudent();
+    closeNomination();
     closeAttendanceTrend();
   closeYoy();
     el.hubRoot.classList.add("hidden");
