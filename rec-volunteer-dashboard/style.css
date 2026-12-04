@@ -1729,3 +1729,13 @@ body {
 .answer-yes { background: #e3f5ea; color: #1f7a4d; }
 .answer-maybe { background: #fdf3da; color: #8a6414; }
 .answer-no { background: #eef1f5; color: var(--text-muted); }
+
+/* ===== Principal Nominations ===== */
+#nomSearchInput { flex: 1; min-width: 220px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 15.5px; background: var(--card); }
+#nomSearchInput:focus { outline: 2px solid var(--blue); outline-offset: 1px; }
+#nominationOverlay { padding: 2vh 2vw; }
+.rating-3 { background: #e3f5ea; color: #1f7a4d; }
+.rating-2 { background: #e6eefb; color: #2f5d9c; }
+.rating-1 { background: #fdecea; color: #a02f2f; }
+.detail-section-full { grid-column: 1 / -1; }
+.detail-item dd a { color: var(--blue); word-break: break-all; }
