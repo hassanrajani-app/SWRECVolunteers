@@ -83,12 +83,12 @@
       <div class="module-section">
         <h3 class="module-section-title">Dashboards</h3>
         <div class="module-section-tiles">
-          <button type="button" class="module-card module-navy hidden" id="moduleAttendanceBtn" data-module="Attendance">
+          <a class="module-card module-navy hidden" data-module="Attendance" href="https://recattendance.netlify.app" target="_blank" rel="noopener">
             <div class="module-icon">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17"/><path d="M8 3v4"/><path d="M16 3v4"/><path d="m8 14.5 2.2 2.2L15.5 12" /></svg>
             </div>
             <h2 class="module-title">Attendance Metrics</h2>
-          </button>
+          </a>
 
           <button type="button" class="module-card module-navy hidden" id="moduleVolunteerDashboard" data-module="Volunteer">
             <div class="module-icon">
@@ -481,142 +481,6 @@
 
   </div><!-- /#programsRoot -->
 
-  <!-- Attendance Metrics module: reads the "Attendance" sheet tab (pasted
-       in by hand, grown by appending rows over the year) and shows
-       cumulative attendance % — (Present + Tardy) / Total — grouped into
-       Pre-Primary, Primary, and Secondary bands, with one card per RE
-       Center inside each band. Read-only, open to any signed-in user. -->
-  <div id="attendanceRoot" class="hidden">
-
-  <header class="topbar">
-    <div class="topbar-inner">
-      <div class="brand">
-        <button type="button" id="backToHubBtnAttendance" class="back-btn" title="Back to modules" aria-label="Back to modules">←</button>
-        <span class="brand-mark">SW</span>
-        <div class="brand-text">
-          <h1>ITREB Southwest</h1>
-          <p>Attendance Metrics</p>
-        </div>
-      </div>
-      <div class="topbar-actions">
-        <span id="attendanceSignedInAs" class="signed-in-as"></span>
-        <button id="attendanceRefreshBtn" class="refresh-btn" title="Reload from Google Sheet">
-          <span class="refresh-icon">⟳</span> Refresh
-        </button>
-        <button id="attendanceLockBtn" class="refresh-btn" title="Sign out">
-          Sign Out
-        </button>
-      </div>
-    </div>
-  </header>
-
-  <main class="container">
-
-    <section id="attendanceStateMessage" class="state-message">Loading attendance…</section>
-
-    <div id="attendanceContent" class="hidden">
-      <div class="attendance-total-banner">
-        <span id="attendanceTotalValue" class="attendance-total-value">—</span>
-        <span class="attendance-total-label">Total Students Enrolled</span>
-        <button id="yoyBtn" class="yoy-btn" type="button">Year over Year trend</button>
-      </div>
-
-      <div class="attendance-meta-row">
-        <span id="attendanceAsOf" class="attendance-as-of"></span>
-        <div class="attendance-legend">
-          <span class="attendance-legend-item"><span class="attendance-dot attendance-dot-good"></span>90%+</span>
-          <span class="attendance-legend-item"><span class="attendance-dot attendance-dot-watch"></span>75–89%</span>
-          <span class="attendance-legend-item"><span class="attendance-dot attendance-dot-low"></span>Below 75%</span>
-        </div>
-      </div>
-
-      <section class="attendance-category" id="attendanceCategoryPrePrimary">
-        <div class="attendance-category-header">
-          <h2 class="program-section-title">
-            <span class="program-section-dot program-section-dot-active"></span>
-            Pre-Primary
-            <span class="attendance-category-sub">Pre-K &amp; Kindergarten</span>
-          </h2>
-          <div class="attendance-overall" id="attendanceOverallPrePrimary">
-            <span class="attendance-overall-value">—</span>
-            <span class="attendance-overall-label">Overall</span>
-          </div>
-        </div>
-        <div class="attendance-card-grid" id="attendanceGridPrePrimary"></div>
-        <p class="program-empty hidden" id="attendanceEmptyPrePrimary">No Pre-Primary attendance data yet.</p>
-      </section>
-
-      <section class="attendance-category" id="attendanceCategoryPrimary">
-        <div class="attendance-category-header">
-          <h2 class="program-section-title">
-            <span class="program-section-dot program-section-dot-approved"></span>
-            Primary
-            <span class="attendance-category-sub">Grades 1–6</span>
-          </h2>
-          <div class="attendance-overall" id="attendanceOverallPrimary">
-            <span class="attendance-overall-value">—</span>
-            <span class="attendance-overall-label">Overall</span>
-          </div>
-        </div>
-        <div class="attendance-card-grid" id="attendanceGridPrimary"></div>
-        <p class="program-empty hidden" id="attendanceEmptyPrimary">No Primary attendance data yet.</p>
-      </section>
-
-      <section class="attendance-category" id="attendanceCategorySecondary">
-        <div class="attendance-category-header">
-          <h2 class="program-section-title">
-            <span class="program-section-dot program-section-dot-rejected"></span>
-            Secondary
-            <span class="attendance-category-sub">Grades 7–12</span>
-          </h2>
-          <div class="attendance-overall" id="attendanceOverallSecondary">
-            <span class="attendance-overall-value">—</span>
-            <span class="attendance-overall-label">Overall</span>
-          </div>
-        </div>
-        <div class="attendance-card-grid" id="attendanceGridSecondary"></div>
-        <p class="program-empty hidden" id="attendanceEmptySecondary">No Secondary attendance data yet.</p>
-      </section>
-    </div>
-
-        <!-- Year-over-year popup: one line per grade band across academic years. -->
-    <div id="yoyOverlay" class="overlay hidden">
-      <div class="detail-card trend-card yoy-card">
-        <button id="closeYoy" class="close-btn" aria-label="Close">✕</button>
-        <div class="trend-header">
-          <h2 class="trend-title">Year over Year Attendance</h2>
-          <p class="trend-subtitle">Average attendance rate by grade level, per academic year</p>
-        </div>
-        <div class="trend-chart-wrap yoy-chart-wrap">
-          <canvas id="yoyChart"></canvas>
-        </div>
-        <p id="yoyEmpty" class="program-empty hidden"></p>
-        <p id="yoyNote" class="yoy-note"></p>
-      </div>
-    </div>
-
-<!-- Trend popup: opens on tapping any attendance card, showing that
-         one center + grade band's attendance % for every class date on
-         file, most recent last. Chart.js renders into the canvas; see
-         app.js's openAttendanceTrend(). -->
-    <div id="attendanceTrendOverlay" class="overlay hidden">
-      <div class="detail-card trend-card">
-        <button id="closeAttendanceTrend" class="close-btn" aria-label="Close">✕</button>
-        <div class="trend-header">
-          <h2 id="attendanceTrendTitle" class="trend-title"></h2>
-          <p id="attendanceTrendSubtitle" class="trend-subtitle"></p>
-        </div>
-        <div class="trend-chart-wrap">
-          <canvas id="attendanceTrendChart"></canvas>
-        </div>
-        <p id="attendanceTrendEmpty" class="program-empty hidden">Not enough dated attendance data yet for a trend.</p>
-      </div>
-    </div>
-
-  </main>
-
-  </div><!-- /#attendanceRoot -->
-
   <!-- STEP Student Profile: Secondary student intake answers from the
        Student_Profile tab. Separate data and permission from the volunteer
        roster (Admin, or Board Members the Admin ticked it for; never
@@ -843,7 +707,7 @@
           </div>
           <div class="admin-role-box">
             <span class="role-pill role-principal">Principal</span>
-            <p>Attendance Metrics, Volunteer Dashboard, Safeguarding Portal, PMP Service Maintenance, Report Incident, Guidance &amp; Policies, and Resources. Attendance and volunteer data is limited to the centers and grade levels you tag.</p>
+            <p>Attendance Metrics, Volunteer Dashboard, Safeguarding Portal, PMP Service Maintenance, Report Incident, Guidance &amp; Policies, and Resources. Volunteer data is limited to the centers and grade levels you tag.</p>
           </div>
         </div>
       </section>
@@ -880,7 +744,6 @@
   </div><!-- /#adminRoot -->
 
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.5.1/chart.umd.min.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="app.js"></script>
