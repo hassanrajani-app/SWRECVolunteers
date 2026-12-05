@@ -34,17 +34,6 @@ let programs = [];
 let programLeads = [];
 let programStatuses = [];
 
-// Attendance Metrics module state — one row per Category + RE Center,
-// already aggregated server-side in Code.gs (cumulative across every date
-// recorded so far). Read-only: nothing here is ever written back.
-let attendance = [];
-let attendanceAsOf = "";
-const ATTENDANCE_CATEGORIES = [
-  { key: "Pre-Primary", grid: "attendanceGridPrePrimary", empty: "attendanceEmptyPrePrimary", overall: "attendanceOverallPrePrimary" },
-  { key: "Primary", grid: "attendanceGridPrimary", empty: "attendanceEmptyPrimary", overall: "attendanceOverallPrimary" },
-  { key: "Secondary", grid: "attendanceGridSecondary", empty: "attendanceEmptySecondary", overall: "attendanceOverallSecondary" },
-];
-
 // Which modules and admin rights the signed-in person has — fetched once
 // right after sign-in (resource=me) and used to decide which hub tiles to
 // show. Just drives the UI; the real enforcement for every module lives
@@ -132,37 +121,6 @@ const el = {
   programsRejectedCount: document.getElementById("programsRejectedCount"),
   programsRejectedEmpty: document.getElementById("programsRejectedEmpty"),
   programsRejectedTableWrap: document.getElementById("programsRejectedTableWrap"),
-  moduleAttendanceBtn: document.getElementById("moduleAttendanceBtn"),
-  attendanceRoot: document.getElementById("attendanceRoot"),
-  backToHubBtnAttendance: document.getElementById("backToHubBtnAttendance"),
-  attendanceSignedInAs: document.getElementById("attendanceSignedInAs"),
-  attendanceRefreshBtn: document.getElementById("attendanceRefreshBtn"),
-  attendanceLockBtn: document.getElementById("attendanceLockBtn"),
-  attendanceStateMessage: document.getElementById("attendanceStateMessage"),
-  attendanceContent: document.getElementById("attendanceContent"),
-  attendanceTotalValue: document.getElementById("attendanceTotalValue"),
-  attendanceAsOf: document.getElementById("attendanceAsOf"),
-  attendanceGridPrePrimary: document.getElementById("attendanceGridPrePrimary"),
-  attendanceGridPrimary: document.getElementById("attendanceGridPrimary"),
-  attendanceGridSecondary: document.getElementById("attendanceGridSecondary"),
-  attendanceEmptyPrePrimary: document.getElementById("attendanceEmptyPrePrimary"),
-  attendanceEmptyPrimary: document.getElementById("attendanceEmptyPrimary"),
-  attendanceEmptySecondary: document.getElementById("attendanceEmptySecondary"),
-  attendanceOverallPrePrimary: document.getElementById("attendanceOverallPrePrimary"),
-  attendanceOverallPrimary: document.getElementById("attendanceOverallPrimary"),
-  attendanceOverallSecondary: document.getElementById("attendanceOverallSecondary"),
-  attendanceTrendOverlay: document.getElementById("attendanceTrendOverlay"),
-  closeAttendanceTrend: document.getElementById("closeAttendanceTrend"),
-  yoyBtn: document.getElementById("yoyBtn"),
-  yoyOverlay: document.getElementById("yoyOverlay"),
-  closeYoy: document.getElementById("closeYoy"),
-  yoyChart: document.getElementById("yoyChart"),
-  yoyEmpty: document.getElementById("yoyEmpty"),
-  yoyNote: document.getElementById("yoyNote"),
-  attendanceTrendTitle: document.getElementById("attendanceTrendTitle"),
-  attendanceTrendSubtitle: document.getElementById("attendanceTrendSubtitle"),
-  attendanceTrendChart: document.getElementById("attendanceTrendChart"),
-  attendanceTrendEmpty: document.getElementById("attendanceTrendEmpty"),
   hubStateMessage: document.getElementById("hubStateMessage"),
   moduleGrid: document.getElementById("moduleGrid"),
   moduleAdminBtn: document.getElementById("moduleAdminBtn"),
@@ -1387,417 +1345,6 @@ if (el.programsSearchInput) {
     programSearchQuery = e.target.value;
     renderPrograms();
   });
-}
-
-// ===== Attendance Metrics module =====
-// Read-only board view of the "Attendance" sheet tab — cumulative
-// (Present + Tardy) / Total, aggregated server-side in Code.gs into one
-// row per Category + RE Center. Any signed-in user can view it; nothing
-// here writes back to the sheet.
-
-// Green/amber/red thresholds for the percentage — not specified by the
-// board, chosen as reasonable defaults. Easy to adjust in one place if a
-// different cutoff is wanted later.
-function attendanceLevel(pct) {
-  if (pct == null) return "unknown";
-  if (pct >= 90) return "good";
-  if (pct >= 75) return "watch";
-  return "low";
-}
-
-// Shows the percentage AND the enrolled headcount directly on the card —
-// no flip needed. `students` comes from Code.gs: each grade+section's own
-// most recently reported roster size, summed across every section in this
-// category+center — a stable enrollment figure (see buildAttendanceSummary's
-// comment), not the cumulative year-to-date `total` the percentage math
-// uses. Tapping/clicking the card now opens the trend popup (see
-// openAttendanceTrend below) instead of flipping; `data-key` is how the
-// delegated click listener finds this row again in the `attendance` array.
-function attendanceCardHtml(row) {
-  const level = attendanceLevel(row.percent);
-  const pctText = row.percent != null ? row.percent.toFixed(1) + "%" : "—";
-  const studentsText = row.students > 0
-    ? row.students + (row.students === 1 ? " student" : " students") + " enrolled"
-    : "No enrollment on file";
-  const key = row.category + "|" + row.center;
-  return `
-    <div class="attendance-card attendance-card-${level}" tabindex="0" role="button" data-key="${escapeAttr(key)}" aria-label="${escapeAttr(row.center)}, ${pctText} attendance, ${studentsText}. Press to see the attendance trend.">
-      <p class="attendance-card-center">${escapeHtml(row.center)}</p>
-      <p class="attendance-card-pct">${pctText}</p>
-      <p class="attendance-card-students">${studentsText}</p>
-      <p class="attendance-card-hint">Tap for trend</p>
-    </div>`;
-}
-
-function renderAttendance() {
-  // Grand total across every band + center. Each `students` figure is
-  // already a per-grade+section latest roster count (see the comment on
-  // buildAttendanceSummary in Code.gs), and every grade+section belongs to
-  // exactly one category and one center — so summing it across the whole
-  // `attendance` array double-counts nobody; this is the closest figure
-  // the data supports to a unique enrolled headcount sitewide.
-  const totalStudents = attendance.reduce((sum, r) => sum + (r.students || 0), 0);
-  el.attendanceTotalValue.textContent = totalStudents.toLocaleString();
-
-  ATTENDANCE_CATEGORIES.forEach(({ key, grid, empty, overall }) => {
-    const rows = attendance.filter((r) => r.category === key);
-    // Lowest attendance first — surfaces the centers that most need
-    // attention right at the top, rather than an alphabetical list the
-    // board would have to scan for problem spots.
-    rows.sort((a, b) => (a.percent ?? -1) - (b.percent ?? -1));
-
-    const gridEl = el[grid];
-    const emptyEl = el[empty];
-    const overallEl = el[overall];
-
-    const totals = rows.reduce((acc, r) => ({ total: acc.total + r.total, attended: acc.attended + r.attended }), { total: 0, attended: 0 });
-    const overallPct = totals.total > 0 ? Math.round((totals.attended / totals.total) * 1000) / 10 : null;
-    const overallLevel = attendanceLevel(overallPct);
-    overallEl.querySelector(".attendance-overall-value").textContent = overallPct != null ? overallPct.toFixed(1) + "%" : "—";
-    overallEl.className = `attendance-overall attendance-overall-${overallLevel}`;
-    overallEl.querySelector(".attendance-overall-label").textContent = "Overall";
-
-    if (rows.length === 0) {
-      gridEl.innerHTML = "";
-      emptyEl.classList.remove("hidden");
-    } else {
-      emptyEl.classList.add("hidden");
-      gridEl.innerHTML = rows.map(attendanceCardHtml).join("");
-    }
-  });
-
-  el.attendanceAsOf.textContent = attendanceAsOf ? `Data through ${attendanceAsOf}` : "";
-}
-
-// Holds the currently-rendered Chart.js instance (if any) so it can be torn
-// down before drawing a new one — Chart.js throws if you reuse a canvas
-// that already has a live chart attached to it without destroying the old
-// one first, and the same canvas is reused for every card's popup.
-let attendanceTrendChartInstance = null;
-
-// Percent labels drawn directly above every point, always on — the board
-// shouldn't have to hover/tap a dot to find out what it says. A local
-// plugin (passed via the chart's own `plugins` array below, not
-// Chart.register'd globally) so it only ever applies to this one chart.
-const attendanceTrendDataLabelsPlugin = {
-  id: "attendanceTrendDataLabels",
-  afterDatasetsDraw(chart) {
-    const meta = chart.getDatasetMeta(0);
-    if (!meta || !meta.data) return;
-    const values = chart.data.datasets[0].data;
-    const ctx = chart.ctx;
-    ctx.save();
-    ctx.font = "600 12px sans-serif";
-    ctx.fillStyle = "#182b47";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "bottom";
-    meta.data.forEach((point, i) => {
-      const value = values[i];
-      if (value == null) return;
-      ctx.fillText(value.toFixed(1) + "%", point.x, point.y - 8);
-    });
-    ctx.restore();
-  },
-};
-
-// The y-axis floor adapts per chart instead of always starting at 0: most
-// centers sit in the 70-100% range, so a fixed 0-100 axis crams every real
-// data point into the top sliver and wastes the rest on percentages no
-// center is ever near. Floors to the nearest 10 below the chart's own
-// lowest point (with a little headroom so that point isn't glued to the
-// bottom edge) — a center having a genuinely bad week still shows it in
-// full, it just doesn't force every OTHER center's chart to also start at 0.
-function computeTrendYAxisMin(trend) {
-  const values = trend.map((t) => t.percent).filter((v) => v != null);
-  if (values.length === 0) return 0;
-  const lowest = Math.min(...values);
-  const floor = Math.floor((lowest - 10) / 10) * 10;
-  return Math.max(0, floor);
-}
-
-// Opens the trend popup for one attendance card and (re)draws its line
-// chart. `key` is "<category>|<center>" — the same composite key
-// buildAttendanceSummary groups by server-side, rendered onto each card as
-// data-key so the delegated click listener below can look the row back up.
-function openAttendanceTrend(key) {
-  const row = attendance.find((r) => r.category + "|" + r.center === key);
-  if (!row) return;
-
-  el.attendanceTrendTitle.textContent = row.center;
-  el.attendanceTrendSubtitle.textContent = row.category;
-
-  if (attendanceTrendChartInstance) {
-    attendanceTrendChartInstance.destroy();
-    attendanceTrendChartInstance = null;
-  }
-
-  const trend = Array.isArray(row.trend) ? row.trend : [];
-  if (trend.length === 0) {
-    el.attendanceTrendChart.classList.add("hidden");
-    el.attendanceTrendEmpty.textContent = "Not enough dated attendance data yet for a trend.";
-    el.attendanceTrendEmpty.classList.remove("hidden");
-  } else {
-    try {
-      el.attendanceTrendEmpty.classList.add("hidden");
-      el.attendanceTrendChart.classList.remove("hidden");
-      attendanceTrendChartInstance = new Chart(el.attendanceTrendChart, {
-        type: "line",
-        data: {
-          labels: trend.map((t) => t.label),
-          datasets: [{
-            label: "Attendance %",
-            data: trend.map((t) => t.percent),
-            borderColor: "#2563eb",
-            backgroundColor: "rgba(37, 99, 235, 0.12)",
-            borderWidth: 3,
-            tension: 0.25,
-            fill: true,
-            pointRadius: 5,
-            pointBackgroundColor: "#2563eb",
-            spanGaps: true,
-          }],
-        },
-        options: {
-          responsive: true,
-          maintainAspectRatio: false,
-          // Extra headroom above the plot area so a data label sitting
-          // above a point near 100% never gets clipped by the canvas edge.
-          layout: { padding: { top: 24 } },
-          scales: {
-            x: { grid: { display: false } },
-            y: {
-              min: computeTrendYAxisMin(trend),
-              max: 100,
-              ticks: { stepSize: 10, callback: (v) => v + "%" },
-              grid: { color: "rgba(24, 43, 71, 0.08)" },
-            },
-          },
-          plugins: {
-            legend: { display: false },
-            tooltip: {
-              callbacks: {
-                label: (ctx) => (ctx.parsed.y == null ? "No data" : ctx.parsed.y.toFixed(1) + "%"),
-              },
-            },
-          },
-        },
-        plugins: [attendanceTrendDataLabelsPlugin],
-      });
-    } catch (e) {
-      // Most likely Chart.js failed to load from the CDN — fail gracefully
-      // rather than leaving a blank canvas with no explanation.
-      el.attendanceTrendChart.classList.add("hidden");
-      el.attendanceTrendEmpty.textContent = "Couldn't load the trend chart. Please try again.";
-      el.attendanceTrendEmpty.classList.remove("hidden");
-    }
-  }
-
-  el.attendanceTrendOverlay.classList.remove("hidden");
-}
-
-// ===== Year-over-year attendance chart =====
-// One line per grade band, one point per academic year. Data comes from a
-// separate endpoint (Historical tab + current Attendance tab) fetched only
-// when the button is pressed, then kept in memory for the session.
-
-let yoyChartInstance = null;
-let yoyData = null;
-const YOY_BANDS = [
-  { key: "Pre-Primary", color: "#e0833a" },
-  { key: "Primary", color: "#2b6cb0" },
-  { key: "Secondary", color: "#2f9e6e" },
-];
-
-const yoyLabelsPlugin = {
-  id: "yoyLabels",
-  afterDatasetsDraw(chart) {
-    const ctx = chart.ctx;
-    ctx.save();
-    ctx.font = "600 12px sans-serif";
-    ctx.textAlign = "center";
-    chart.data.datasets.forEach((ds, di) => {
-      const meta = chart.getDatasetMeta(di);
-      ctx.fillStyle = ds.borderColor;
-      // Pre-Primary labels sit below, others above, so lines that run close together stay readable.
-      ctx.textBaseline = di === 0 ? "top" : "bottom";
-      meta.data.forEach((pt, i) => {
-        const v = ds.data[i];
-        if (v == null) return;
-        ctx.fillText(v.toFixed(1) + "%", pt.x, di === 0 ? pt.y + 9 : pt.y - 9);
-      });
-    });
-    ctx.restore();
-  },
-};
-
-function drawYoyChart(points) {
-  if (yoyChartInstance) {
-    yoyChartInstance.destroy();
-    yoyChartInstance = null;
-  }
-  const labels = points.map((p) => p.year + (p.partial ? " (to date)" : ""));
-  const all = [];
-  const datasets = YOY_BANDS.map((b) => {
-    const data = points.map((p) => (p.bands[b.key] == null ? null : p.bands[b.key]));
-    data.forEach((v) => v != null && all.push(v));
-    return {
-      label: b.key,
-      data,
-      borderColor: b.color,
-      backgroundColor: b.color,
-      borderWidth: 3,
-      pointRadius: 5,
-      pointHoverRadius: 7,
-      tension: 0.25,
-      spanGaps: true,
-    };
-  });
-  const lowest = all.length ? Math.min(...all) : 0;
-  const highest = all.length ? Math.max(...all) : 100;
-  const yMin = Math.max(0, Math.floor((lowest - 6) / 5) * 5);
-  const yMax = Math.min(100, Math.ceil((highest + 4) / 5) * 5);
-  yoyChartInstance = new Chart(el.yoyChart, {
-    type: "line",
-    data: { labels, datasets },
-    options: {
-      responsive: true,
-      maintainAspectRatio: false,
-      interaction: { mode: "index", intersect: false },
-      layout: { padding: { top: 16, right: 24 } },
-      scales: {
-        y: { min: yMin, max: yMax, ticks: { callback: (v) => v + "%", font: { size: 13 } }, grid: { color: "#e6ebf2" } },
-        x: { ticks: { font: { size: 13, weight: "600" } }, grid: { display: false } },
-      },
-      plugins: {
-        legend: { position: "top", labels: { usePointStyle: true, font: { size: 14, weight: "600" }, padding: 18 } },
-        tooltip: { callbacks: { label: (c) => c.dataset.label + ": " + (c.parsed.y == null ? "n/a" : c.parsed.y.toFixed(1) + "%") } },
-      },
-    },
-    plugins: [yoyLabelsPlugin],
-  });
-}
-
-async function openYoy() {
-  el.yoyOverlay.classList.remove("hidden");
-  el.yoyEmpty.classList.add("hidden");
-  el.yoyChart.classList.remove("hidden");
-  el.yoyNote.textContent = "";
-  if (!yoyData) {
-    el.yoyChart.classList.add("hidden");
-    el.yoyEmpty.textContent = "Loading year-over-year data…";
-    el.yoyEmpty.classList.remove("hidden");
-    try {
-      const user = auth.currentUser;
-      if (!user) throw new Error("Please sign in again.");
-      const idToken = await user.getIdToken();
-      const params = new URLSearchParams({ idToken, resource: "attendance_yoy" });
-      const url = APPS_SCRIPT_URL + (APPS_SCRIPT_URL.includes("?") ? "&" : "?") + params.toString();
-      const data = await fetchJson(url, {}, 45000);
-      if (data && data.error) throw new Error(friendlyAuthError(data.error));
-      yoyData = Array.isArray(data.yoy) ? data.yoy : [];
-    } catch (err) {
-      el.yoyEmpty.textContent = "Couldn't load the year-over-year trend: " + err.message;
-      return;
-    }
-  }
-  if (yoyData.length === 0) {
-    el.yoyChart.classList.add("hidden");
-    el.yoyEmpty.textContent = "No historical attendance data found yet.";
-    el.yoyEmpty.classList.remove("hidden");
-    return;
-  }
-  el.yoyEmpty.classList.add("hidden");
-  el.yoyChart.classList.remove("hidden");
-  try {
-    drawYoyChart(yoyData);
-    if (yoyData.some((p) => p.partial)) {
-      el.yoyNote.textContent = "The current academic year is still in progress, so its figure covers classes held to date.";
-    }
-  } catch (e) {
-    el.yoyChart.classList.add("hidden");
-    el.yoyEmpty.textContent = "Couldn't draw the chart. Please try again.";
-    el.yoyEmpty.classList.remove("hidden");
-  }
-}
-
-function closeYoy() {
-  el.yoyOverlay.classList.add("hidden");
-}
-
-function closeAttendanceTrend() {
-  el.attendanceTrendOverlay.classList.add("hidden");
-}
-
-function attendanceCacheKeyFor(user) {
-  return "sw-re-attendance-cache-v1-" + user.uid;
-}
-
-// Same stale-while-revalidate pattern as loadVolunteers/loadPrograms.
-async function loadAttendance({ forceFresh = false } = {}) {
-  const user = auth.currentUser;
-  if (!user) return;
-  yoyData = null; // re-fetched on next open so it always matches the signed-in user
-
-  const cacheKey = attendanceCacheKeyFor(user);
-  let paintedFromCache = false;
-  if (!forceFresh) {
-    try {
-      const cached = localStorage.getItem(cacheKey);
-      if (cached) {
-        const cachedData = JSON.parse(cached);
-        attendance = Array.isArray(cachedData.attendance) ? cachedData.attendance : [];
-        attendanceAsOf = cachedData.attendanceAsOf || "";
-        if (cachedData.me && (cachedData.me.name || cachedData.me.email)) {
-          el.attendanceSignedInAs.textContent = cachedData.me.name || cachedData.me.email;
-        }
-        renderAttendance();
-        el.attendanceStateMessage.classList.add("hidden");
-        el.attendanceContent.classList.remove("hidden");
-        paintedFromCache = true;
-      }
-    } catch (e) {
-      /* ignore corrupt cache */
-    }
-  }
-
-  if (!paintedFromCache) {
-    el.attendanceStateMessage.classList.remove("hidden");
-    el.attendanceStateMessage.textContent = "Loading attendance…";
-    el.attendanceContent.classList.add("hidden");
-  }
-
-  el.attendanceRefreshBtn.classList.add("spinning");
-  try {
-    const idToken = await user.getIdToken();
-    const params = new URLSearchParams({ idToken, resource: "attendance" });
-    if (forceFresh) params.set("nocache", "1");
-    const url = APPS_SCRIPT_URL + (APPS_SCRIPT_URL.includes("?") ? "&" : "?") + params.toString();
-
-    const data = await fetchJson(url);
-    if (data && data.error) throw new Error(friendlyAuthError(data.error));
-
-    attendance = Array.isArray(data.attendance) ? data.attendance : [];
-    attendanceAsOf = data.attendanceAsOf || "";
-    if (data.me && (data.me.name || data.me.email)) {
-      el.attendanceSignedInAs.textContent = data.me.name || data.me.email;
-    }
-    try {
-      localStorage.setItem(cacheKey, JSON.stringify(data));
-    } catch (e) {
-      /* storage full/unavailable — not fatal */
-    }
-
-    renderAttendance();
-    el.attendanceStateMessage.classList.add("hidden");
-    el.attendanceContent.classList.remove("hidden");
-  } catch (err) {
-    if (!paintedFromCache) {
-      el.attendanceStateMessage.classList.remove("hidden");
-      el.attendanceStateMessage.textContent = "Couldn't load attendance: " + err.message;
-    }
-  } finally {
-    el.attendanceRefreshBtn.classList.remove("spinning");
-  }
 }
 
 // ===== STEP Student Profile module =====
@@ -3154,15 +2701,12 @@ if (el.hubLockBtn) {
 function showHub() {
   el.dashboardRoot.classList.add("hidden");
   el.programsRoot.classList.add("hidden");
-  el.attendanceRoot.classList.add("hidden");
   el.adminRoot.classList.add("hidden");
   el.pmpRoot.classList.add("hidden");
   el.studentsRoot.classList.add("hidden");
   el.nominationsRoot.classList.add("hidden");
   closeStudent();
   closeNomination();
-  closeAttendanceTrend();
-  closeYoy();
   el.hubRoot.classList.remove("hidden");
 }
 
@@ -3183,24 +2727,6 @@ function enterPrograms() {
   programSearchQuery = "";
   if (el.programsSearchInput) el.programsSearchInput.value = "";
   loadPrograms();
-}
-
-function enterAttendance() {
-  el.hubRoot.classList.add("hidden");
-  el.attendanceRoot.classList.remove("hidden");
-  // Reverted from always forcing a live, cache-free fetch on every open
-  // (nocache=1) back to the normal stale-while-revalidate pattern used
-  // everywhere else. That "always force fresh" change traded away the
-  // server cache's real benefit: every single open paid the full cost of
-  // a live Apps Script run with no fast/safe fallback if it happened to
-  // be slow, rate-limited, or transiently erroring — which is exactly
-  // what showed up as "loads forever" / "JSON error" / stuck on "Loading
-  // attendance…". The server-side cache TTL was shortened to 2 minutes
-  // (see ATTENDANCE_CACHE_SECONDS in Code.gs) so this doesn't meaningfully
-  // reintroduce staleness — attendance data only changes when someone
-  // hand-pastes a new report, at most weekly. The Refresh button still
-  // forces a true live fetch for anyone who wants to check immediately.
-  loadAttendance();
 }
 
 // PMP Service Maintenance is gated like Volunteer/Programs/Attendance
@@ -3236,63 +2762,6 @@ if (el.programsRefreshBtn) {
 if (el.programsLockBtn) {
   el.programsLockBtn.addEventListener("click", () => auth.signOut());
 }
-if (el.moduleAttendanceBtn) {
-  el.moduleAttendanceBtn.addEventListener("click", enterAttendance);
-}
-if (el.backToHubBtnAttendance) {
-  el.backToHubBtnAttendance.addEventListener("click", showHub);
-}
-if (el.attendanceRefreshBtn) {
-  el.attendanceRefreshBtn.addEventListener("click", () => loadAttendance({ forceFresh: true }));
-}
-if (el.attendanceLockBtn) {
-  el.attendanceLockBtn.addEventListener("click", () => auth.signOut());
-}
-// Tap-to-see-trend on the attendance cards. Delegated onto each category
-// grid (not onto individual cards) since renderAttendance() replaces the
-// grid's innerHTML wholesale on every load/refresh — a listener on the
-// cards themselves would be destroyed and need re-attaching every time;
-// one delegated listener on the stable grid container survives any number
-// of re-renders.
-ATTENDANCE_CATEGORIES.forEach(({ grid }) => {
-  const gridEl = document.getElementById(grid);
-  if (!gridEl) return;
-  gridEl.addEventListener("click", (e) => {
-    const card = e.target.closest(".attendance-card");
-    if (card) openAttendanceTrend(card.dataset.key);
-  });
-  gridEl.addEventListener("keydown", (e) => {
-    if (e.key !== "Enter" && e.key !== " ") return;
-    const card = e.target.closest(".attendance-card");
-    if (!card) return;
-    e.preventDefault();
-    openAttendanceTrend(card.dataset.key);
-  });
-});
-if (el.yoyBtn) el.yoyBtn.addEventListener("click", openYoy);
-if (el.closeYoy) el.closeYoy.addEventListener("click", closeYoy);
-if (el.yoyOverlay) {
-  el.yoyOverlay.addEventListener("click", (e) => {
-    if (e.target === el.yoyOverlay) closeYoy();
-  });
-}
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && el.yoyOverlay && !el.yoyOverlay.classList.contains("hidden")) closeYoy();
-});
-if (el.closeAttendanceTrend) {
-  el.closeAttendanceTrend.addEventListener("click", closeAttendanceTrend);
-}
-if (el.attendanceTrendOverlay) {
-  el.attendanceTrendOverlay.addEventListener("click", (e) => {
-    if (e.target === el.attendanceTrendOverlay) closeAttendanceTrend();
-  });
-}
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && el.attendanceTrendOverlay && !el.attendanceTrendOverlay.classList.contains("hidden")) {
-    closeAttendanceTrend();
-  closeYoy();
-  }
-});
 if (el.moduleAdminBtn) {
   el.moduleAdminBtn.addEventListener("click", enterAdmin);
 }
@@ -3321,7 +2790,6 @@ auth.onAuthStateChanged((user) => {
     el.signedInAs.textContent = user.email || "";
     el.hubSignedInAs.textContent = user.email || "";
     el.programsSignedInAs.textContent = user.email || "";
-    el.attendanceSignedInAs.textContent = user.email || "";
     el.adminSignedInAs.textContent = user.email || "";
     el.gatePassword.value = "";
     showHub();
@@ -3329,7 +2797,6 @@ auth.onAuthStateChanged((user) => {
   } else {
     volunteers = [];
     programs = [];
-    attendance = [];
     coordinators = [];
     meModules = [];
     meIsAdmin = false;
@@ -3340,7 +2807,6 @@ auth.onAuthStateChanged((user) => {
     }
     el.dashboardRoot.classList.add("hidden");
     el.programsRoot.classList.add("hidden");
-    el.attendanceRoot.classList.add("hidden");
     el.adminRoot.classList.add("hidden");
     el.pmpRoot.classList.add("hidden");
     el.studentsRoot.classList.add("hidden");
@@ -3349,8 +2815,6 @@ auth.onAuthStateChanged((user) => {
     nominations = [];
     closeStudent();
     closeNomination();
-    closeAttendanceTrend();
-  closeYoy();
     el.hubRoot.classList.add("hidden");
     el.passwordGate.classList.remove("hidden");
     el.gateError.classList.add("hidden");
